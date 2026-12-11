@@ -281,14 +281,14 @@ class EmojiGuessView(discord.ui.View):
 
 
 class WordChainView(discord.ui.View):
-    """Interactive controls for Word Chain (Reroll Letter + End Game)."""
+    """Interactive controls for Word Chain (Reroll, Sabotage Powerups, Heart Shop, End)."""
 
     def __init__(self, cog: "PartyGames", channel_id: int):
         super().__init__(timeout=600)
         self.cog = cog
         self.channel_id = channel_id
 
-    @discord.ui.button(label="🎲 Reroll Letter", style=discord.ButtonStyle.primary)
+    @discord.ui.button(label="🎲 Reroll", style=discord.ButtonStyle.primary, row=0)
     async def btn_reroll(self, interaction: discord.Interaction, button: discord.ui.Button):
         game = self.cog.active_games.get(self.channel_id)
         if not game or game.get("type") != "wordchain":
@@ -301,13 +301,53 @@ class WordChainView(discord.ui.View):
         new_word = random.choice([w for w in STARTER_WORDS if w != game["current_word"]])
         game["current_word"] = new_word
         game["used_words"].add(new_word)
+        game["word_history"].append(new_word)
         game["modifier"] = None
         self.cog._arm_wordchain_fuse(interaction.channel, game)
         await interaction.response.send_message(
-            f"🎲 {interaction.user.mention} rerolled the word to **`{new_word.upper()}`**! Next letter: **`{new_word[-1].upper()}`** *(Rerolls left: {game['rerolls_left']})*"
+            f"🎲 {interaction.user.mention} rerolled to **`{new_word.upper()}`**! Next letter: **`{new_word[-1].upper()}`** *(Rerolls left: {game['rerolls_left']})*"
         )
 
-    @discord.ui.button(label="🛑 End Word Chain", style=discord.ButtonStyle.danger)
+    @discord.ui.button(label="🥶 Speed Trap (15 VC)", style=discord.ButtonStyle.secondary, row=0)
+    async def btn_speed_trap(self, interaction: discord.Interaction, button: discord.ui.Button):
+        game = self.cog.active_games.get(self.channel_id)
+        if not game or game.get("type") != "wordchain":
+            return await interaction.response.send_message("No active Word Chain.", ephemeral=True)
+        if not await db.deduct_user_vc(interaction.user.id, 15):
+            return await interaction.response.send_message("❌ You need **15 VC** to deploy a Speed Trap!", ephemeral=True)
+        game["fuse_duration"] = 15
+        self.cog._arm_wordchain_fuse(interaction.channel, game, duration=15)
+        await interaction.response.send_message(
+            f"🥶 **SABOTAGE!** {interaction.user.mention} activated a **15s Speed Trap** on the next player! Next letter: **`{game['current_word'][-1].upper()}`**"
+        )
+
+    @discord.ui.button(label="🔄 Chaos Reverse (20 VC)", style=discord.ButtonStyle.secondary, row=0)
+    async def btn_reverse(self, interaction: discord.Interaction, button: discord.ui.Button):
+        game = self.cog.active_games.get(self.channel_id)
+        if not game or game.get("type") != "wordchain":
+            return await interaction.response.send_message("No active Word Chain.", ephemeral=True)
+        if not await db.deduct_user_vc(interaction.user.id, 20):
+            return await interaction.response.send_message("❌ You need **20 VC** for Chaos Reverse!", ephemeral=True)
+        end_char = random.choice(["s", "r", "t", "n", "a", "e"])
+        game["modifier"] = {"type": "must_end", "value": end_char, "label": f"🔄 Must END with '{end_char.upper()}'", "bonus_vc": 40}
+        await interaction.response.send_message(
+            f"🔄 **CHAOS REVERSE!** {interaction.user.mention} cursed the next word: must start with **`{game['current_word'][-1].upper()}`** AND **END with `{end_char.upper()}`** *(+40 VC)*!"
+        )
+
+    @discord.ui.button(label="❤️ +1 Heart (30 VC)", style=discord.ButtonStyle.success, row=1)
+    async def btn_heal(self, interaction: discord.Interaction, button: discord.ui.Button):
+        game = self.cog.active_games.get(self.channel_id)
+        if not game or game.get("type") != "wordchain":
+            return await interaction.response.send_message("No active Word Chain.", ephemeral=True)
+        if game.get("lives", 3) >= 3:
+            return await interaction.response.send_message("❤️ Hearts are already full (`❤️❤️❤️`)!", ephemeral=True)
+        if not await db.deduct_user_vc(interaction.user.id, 30):
+            return await interaction.response.send_message("❌ You need **30 VC** to buy a Heart!", ephemeral=True)
+        game["lives"] = min(3, game.get("lives", 3) + 1)
+        hearts = "❤️" * game["lives"] + "🖤" * (3 - game["lives"])
+        await interaction.response.send_message(f"💖 {interaction.user.mention} restored a heart! Lives: **{hearts}**")
+
+    @discord.ui.button(label="🛑 End", style=discord.ButtonStyle.danger, row=1)
     async def btn_stop(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.defer()
         await self.cog.stop_channel_game(interaction.channel, ended_by=interaction.user.display_name)
@@ -512,25 +552,28 @@ class PartyGames(commands.Cog):
             return random.choice(available)
         return random.choice(CURATED_EMOJI_PUZZLES)
 
-    # ── Word Chain Bomb Fuse & Wildcard Helpers ──────────────────────────────
+    # ── Word Chain Bomb Fuse, Hearts, Themes & Wildcard Helpers ──────────────
 
-    def _arm_wordchain_fuse(self, channel: discord.abc.Messageable, game: Dict[str, Any]):
-        """Arms a 45s hot-potato fuse using a monotonic token to avoid race leaks."""
+    def _arm_wordchain_fuse(self, channel: discord.abc.Messageable, game: Dict[str, Any], duration: int = 45):
+        """Arms a hot-potato fuse (default 45s, 15s during Speed Trap) using a monotonic token."""
         token = game.get("fuse_token", 0) + 1
         game["fuse_token"] = token
+        game["fuse_duration"] = duration
         game["last_turn_ts"] = time.time()
         cid = channel.id
+        warn_wait = max(5, duration - 12)
+        final_wait = duration - warn_wait
 
         async def _fuse_runner():
             try:
-                await asyncio.sleep(33)
+                await asyncio.sleep(warn_wait)
                 g = self.active_games.get(cid)
                 if not g or g.get("type") != "wordchain" or g.get("fuse_token") != token:
                     return
                 next_char = g["current_word"][-1].upper()
-                await channel.send(f"💣 **12s left!** Keep the chain alive with letter **`{next_char}`**!")
+                await channel.send(f"💣 **{final_wait}s left!** Keep the chain alive with letter **`{next_char}`**!")
 
-                await asyncio.sleep(12)
+                await asyncio.sleep(final_wait)
                 g = self.active_games.get(cid)
                 if not g or g.get("type") != "wordchain" or g.get("fuse_token") != token:
                     return
@@ -541,6 +584,22 @@ class PartyGames(commands.Cog):
                 logger.debug(f"WordChain fuse task ended: {e}")
 
         asyncio.create_task(_fuse_runner())
+
+    async def _crack_wordchain_heart(self, channel: discord.abc.Messageable, game: Dict[str, Any], message: discord.Message, reason: str):
+        """Cracks 1 shared heart and ends the game dramatically if 0 hearts remain."""
+        game["lives"] = max(0, game.get("lives", 3) - 1)
+        lives = game["lives"]
+        hearts = "❤️" * lives + "🖤" * (3 - lives)
+        if lives <= 0:
+            await channel.send(f"{reason}\n💔 **OUT OF LIVES!** `🖤🖤🖤` — Game Over!")
+            await self.stop_channel_game(channel, ended_by=f"💔 {message.author.display_name} (0 Lives)")
+        else:
+            tip = await channel.send(f"{reason} | Lives: **{hearts}**")
+            await asyncio.sleep(4.5)
+            try:
+                await tip.delete()
+            except Exception:
+                pass
 
     def _roll_wordchain_modifier(self, next_char: str) -> Dict[str, Any]:
         """Picks a fun wildcard challenge for the next Word Chain turn."""
@@ -567,13 +626,20 @@ class PartyGames(commands.Cog):
             "type": "wordchain",
             "current_word": word,
             "used_words": {word},
+            "word_history": [word],
             "last_user_id": None,
             "players": set(),
             "streak": 0,
+            "lives": 3,
             "scores": {},
             "modifier": None,
+            "theme": None,
+            "theme_left": 0,
+            "longest_word": ("", 0, ""),
+            "fastest_turn": (999.0, "", ""),
             "rerolls_left": 3,
             "fuse_token": 0,
+            "fuse_duration": 45,
             "last_turn_ts": time.time(),
             "started_at": time.time(),
         }
@@ -581,19 +647,18 @@ class PartyGames(commands.Cog):
         self._arm_wordchain_fuse(channel, game)
 
         embed = discord.Embed(
-            title="🔗 ARCADE • WORD CHAIN (BOMB & WILDCARD EDITION)",
+            title="🔗 ARCADE • WORD CHAIN (CHAOS EDITION)",
             description=(
                 f"```ansi\n"
-                f"STARTER WORD: \u001b[1;36m{word.upper()}\u001b[0m   ▶   NEXT LETTER: \u001b[1;33m{word[-1].upper()}\u001b[0m\n"
+                f"STARTER: \u001b[1;36m{word.upper()}\u001b[0m   ▶   NEXT: \u001b[1;33m{word[-1].upper()}\u001b[0m   |   LIVES: ❤️❤️❤️\n"
                 f"```\n"
-                "💣 **45s Hot-Potato Fuse** — Keep typing before the bomb blows!\n"
-                "⚡ **Wildcards** — Random challenges (`6+ Letters`, `No 'E'`, `2x Points`, `Speed`) drop every few words!\n"
-                "🧠 **Big Brain (7+ letters):** `+15 VC` • **Clutch (`X/Z/Q/J/K`):** `+25 VC`\n"
-                "🔥 **Every 5-word milestone:** `+25 VC`+"
+                "💣 **45s Bomb Fuse** — Defuse with `<6s` left for **+40 VC**!\n"
+                "⚡ **Wildcards & Sabotage** — Use buttons below to **Speed Trap**, **Chaos Reverse**, or **Heal**!\n"
+                "🎭 **Theme Rounds** every 10 words + **🧠 Big Brain / ⚡ Speed Demon** callouts!"
             ),
             color=discord.Color.from_rgb(99, 102, 241),
         )
-        embed.set_footer(text=f"🎮 Hosted by {starter.display_name} • 3 Rerolls available")
+        embed.set_footer(text=f"🎮 Hosted by {starter.display_name} • 3 Rerolls & 3 Shared Hearts")
         await channel.send(embed=embed, view=WordChainView(self, cid))
 
     async def start_rhyme_battle(self, channel: discord.abc.Messageable, starter: discord.abc.User):
@@ -728,7 +793,17 @@ class PartyGames(commands.Cog):
             lines.append(f"{medal} **{info['name']}** — `{info['points']}` pts")
 
         board_txt = "\n".join(lines) if lines else "*No points scored this session.*"
-        extra = f"\n🔥 Final Chain Streak: **{game['streak']}**" if game["type"] == "wordchain" else ""
+        extra = ""
+        if game["type"] == "wordchain":
+            lw, llen, luser = game.get("longest_word", ("", 0, ""))
+            ft, fword, fuser = game.get("fastest_turn", (999.0, "", ""))
+            awards = []
+            if lw:
+                awards.append(f"🧠 **Longest Word:** `{lw.upper()}` ({llen} letters) by **{luser}**")
+            if fword and ft < 999.0:
+                awards.append(f"⚡ **Fastest Reflex:** `{fword.upper()}` in **{ft:.1f}s** by **{fuser}**")
+            awards_txt = ("\n" + "\n".join(awards)) if awards else ""
+            extra = f"\n🔥 Final Chain Streak: **{game['streak']}**{awards_txt}"
 
         embed = discord.Embed(
             title=f"🏁 {game['type'].title()} Ended!",
@@ -761,15 +836,23 @@ class PartyGames(commands.Cog):
 
         # ── 1. WORD CHAIN HANDLER ────────────────────────────────────────────
         if gtype == "wordchain":
-            # Only consider single-word alphabetical inputs
             if " " in content or not content.isalpha() or len(content) < 2:
                 return
 
             word = content.lower()
-            if len(set(word)) <= 1 or not any(v in word for v in "aeiouy"):
-                return
             expected_char = game["current_word"][-1].lower()
             if word[0] != expected_char:
+                return
+
+            if len(set(word)) <= 1 or not any(v in word for v in "aeiouy"):
+                try:
+                    await message.add_reaction("🤨")
+                except Exception:
+                    pass
+                await self._crack_wordchain_heart(
+                    message.channel, game, message,
+                    f"🤨 {message.author.mention} typed **`{word}`**? Sweety's dictionary just fainted!"
+                )
                 return
 
             if word in game["used_words"]:
@@ -777,6 +860,12 @@ class PartyGames(commands.Cog):
                     await message.add_reaction("🔁")
                 except Exception:
                     pass
+                hist = game.get("word_history", [])
+                turns_ago = (len(hist) - hist.index(word)) if word in hist else "?"
+                await self._crack_wordchain_heart(
+                    message.channel, game, message,
+                    f"💀 Nice try {message.author.mention}, **`{word.upper()}`** was already used **{turns_ago} turns ago**!"
+                )
                 return
 
             # Enforce alternating turns once 2+ players are active in the chain
@@ -784,53 +873,59 @@ class PartyGames(commands.Cog):
             if len(game["players"]) >= 2 and game["last_user_id"] == message.author.id:
                 try:
                     await message.add_reaction("⏳")
-                    tip = await message.channel.send(f"⏳ {message.author.mention}, wait for another member to take a turn!")
+                    tip = await message.channel.send(f"👀 Chill {message.author.mention}, let someone else cook first!")
                     await asyncio.sleep(3.5)
                     await tip.delete()
                 except Exception:
                     pass
                 return
 
-            # Valid word! Evaluate modifiers & quality bonuses
+            # Valid word! Evaluate modifiers, fuse defusal, speed & quality bonuses
             prev_ts = game.get("last_turn_ts", time.time())
             elapsed = time.time() - prev_ts
+            fuse_dur = game.get("fuse_duration", 45)
+            fuse_remaining = max(0.0, fuse_dur - elapsed)
             mod = game.get("modifier")
 
-            # Enforce strict wildcard rule if active (except speed/2x which are pure bonuses)
+            # Enforce strict wildcard / sabotage rules if active
             if mod and mod["type"] == "min_len" and len(word) < mod["value"]:
-                try:
-                    await message.add_reaction("📏")
-                    tip = await message.channel.send(f"📏 {message.author.mention}, Wildcard active: word needs **{mod['value']}+ letters**!")
-                    await asyncio.sleep(3.5)
-                    await tip.delete()
-                except Exception:
-                    pass
+                await self._crack_wordchain_heart(
+                    message.channel, game, message,
+                    f"📏 {message.author.mention}, Wildcard needed **{mod['value']}+ letters**!"
+                )
                 return
             if mod and mod["type"] == "no_letter" and mod["value"] in word:
-                try:
-                    await message.add_reaction("🚫")
-                    tip = await message.channel.send(f"🚫 {message.author.mention}, Wildcard active: **no '{mod['value'].upper()}'** allowed!")
-                    await asyncio.sleep(3.5)
-                    await tip.delete()
-                except Exception:
-                    pass
+                await self._crack_wordchain_heart(
+                    message.channel, game, message,
+                    f"🚫 {message.author.mention}, Wildcard banned letter **`{mod['value'].upper()}`**!"
+                )
                 return
             if mod and mod["type"] == "double_letter" and not any(word[i] == word[i + 1] for i in range(len(word) - 1)):
-                try:
-                    await message.add_reaction("🔁")
-                    tip = await message.channel.send(f"🔁 {message.author.mention}, Wildcard active: needs **double letters** (like `apple`, `moon`)!")
-                    await asyncio.sleep(3.5)
-                    await tip.delete()
-                except Exception:
-                    pass
+                await self._crack_wordchain_heart(
+                    message.channel, game, message,
+                    f"🔁 {message.author.mention}, Wildcard needed **double letters** (like `apple`, `moon`)!"
+                )
+                return
+            if mod and mod["type"] == "must_end" and word[-1] != mod["value"]:
+                await self._crack_wordchain_heart(
+                    message.channel, game, message,
+                    f"🔄 {message.author.mention}, Chaos Reverse required ending with **`{mod['value'].upper()}`**!"
+                )
                 return
 
             game["current_word"] = word
             game["used_words"].add(word)
+            game["word_history"].append(word)
             game["last_user_id"] = message.author.id
             game["streak"] += 1
             game["modifier"] = None
-            self._arm_wordchain_fuse(message.channel, game)
+            self._arm_wordchain_fuse(message.channel, game, duration=45)
+
+            # Track match records (Longest Word & Fastest Reflex)
+            if len(word) > game["longest_word"][1]:
+                game["longest_word"] = (word, len(word), message.author.display_name)
+            if game["streak"] > 1 and elapsed < game["fastest_turn"][0]:
+                game["fastest_turn"] = (elapsed, word, message.author.display_name)
 
             pts = 2 if (mod and mod["type"] == "double_pts") else 1
             bonus_vc = 0
@@ -845,9 +940,20 @@ class PartyGames(commands.Cog):
                     bonus_vc += mod["bonus_vc"]
                     perks.append(f"✨ {mod['label']} (+{mod['bonus_vc']} VC)")
 
-            if len(word) >= 7:
+            if fuse_remaining <= 6.0 and game["streak"] > 1:
+                bonus_vc += 40
+                perks.append(f"😅 **CLUTCH DEFUSAL** at {fuse_remaining:.1f}s left! (+40 VC)")
+            elif elapsed <= 2.2 and game["streak"] > 1:
+                bonus_vc += 15
+                perks.append(f"⚡ **SPEED DEMON** ({elapsed:.1f}s! +15 VC)")
+
+            if len(word) >= 8:
+                bonus_vc += 20
+                perks.append(f"🧠 **OKAY SHAKESPEARE!** ({len(word)} letters +20 VC)")
+            elif len(word) >= 7:
                 bonus_vc += 15
                 perks.append("🧠 Big Brain (+15 VC)")
+
             if expected_char in ("x", "z", "q", "j", "k"):
                 bonus_vc += 25
                 perks.append(f"🔥 Clutch '{expected_char.upper()}' (+25 VC)")
@@ -870,17 +976,25 @@ class PartyGames(commands.Cog):
                 await message.channel.send(
                     f"✨ {message.author.mention} played **`{word.upper()}`** — {' • '.join(perks)}! Next: **`{word[-1].upper()}`**"
                 )
+            elif game["streak"] % 3 == 0 and game["streak"] % 5 != 0:
+                hearts = "❤️" * game["lives"] + "🖤" * (3 - game["lives"])
+                top_entry = max(game["scores"].values(), key=lambda x: x["points"])
+                await message.channel.send(
+                    f"```ansi\n"
+                    f"🔗 CHAIN: {game['streak']}  |  {hearts}  |  NEXT: [ \u001b[1;33m{word[-1].upper()}\u001b[0m ]  |  👑 {top_entry['name']} ({top_entry['points']} pts)\n"
+                    f"```"
+                )
 
-            # Every 4 words, drop a Wildcard Challenge; every 5 words, award Milestone VC
+            # Milestones & Wildcard triggers
             if game["streak"] % 5 == 0:
                 milestone_vc = 25 + (game["streak"] // 5) * 5
                 try:
                     await db.add_user_vc(uid, milestone_vc)
                 except Exception:
                     pass
-                filled = "🟩" * 5
+                hearts = "❤️" * game["lives"] + "🖤" * (3 - game["lives"])
                 await message.channel.send(
-                    f"🔥 **{game['streak']}-Word Streak!** `{filled}` {message.author.mention} hit a milestone (**+{milestone_vc} VC**)! Next letter: **`{word[-1].upper()}`**"
+                    f"🔥 **{game['streak']}-Word Streak!** `🟩🟩🟩🟩🟩` {hearts} — {message.author.mention} hit a milestone (**+{milestone_vc} VC**)! Next: **`{word[-1].upper()}`**"
                 )
             elif game["streak"] >= 3 and game["streak"] % 4 == 0:
                 next_mod = self._roll_wordchain_modifier(word[-1])
