@@ -563,6 +563,7 @@ class PartyGames(commands.Cog):
         game["used_words"] = {new_target}
         game["round"] += 1
         game["round_hits"] = 0
+        game["advancing"] = False
         game["valid_rhymes"] = await self._fetch_rhymes(new_target)
 
         embed = discord.Embed(
@@ -600,6 +601,7 @@ class PartyGames(commands.Cog):
 
         puzzle = await self._generate_emoji_puzzle(game["used_answers"])
         game["round"] += 1
+        game["solved"] = False
         game["answer"] = puzzle["answer"]
         game["aliases"] = puzzle.get("aliases", [])
         game["category"] = puzzle.get("category", "Pop Culture")
@@ -672,6 +674,8 @@ class PartyGames(commands.Cog):
                 return
 
             word = content.lower()
+            if len(set(word)) <= 1 or not any(v in word for v in "aeiouy"):
+                return
             expected_char = game["current_word"][-1].lower()
             if word[0] != expected_char:
                 return
@@ -765,16 +769,19 @@ class PartyGames(commands.Cog):
 
             await self._record_score(message.guild.id, message.author, points=1, streak=cur_streak)
 
-            if game["round_hits"] >= 8:
+            if game["round_hits"] >= 8 and not game.get("advancing"):
+                game["advancing"] = True
                 await message.channel.send(
                     f"✨ **8 rhymes found for `{target.upper()}`!** {message.author.mention} closed the round (**Streak: {cur_streak}**, **+15 VC** each)!"
                 )
                 await asyncio.sleep(1.5)
-                if cid in self.active_games:
+                if cid in self.active_games and self.active_games[cid].get("type") == "rhyme":
                     await self.advance_rhyme_round(message.channel)
 
         # ── 3. EMOJI GUESS HANDLER ───────────────────────────────────────────
         elif gtype == "emoji":
+            if game.get("solved"):
+                return
             guess_norm = _normalize_guess(content)
             if not guess_norm or len(guess_norm) < 2:
                 return
@@ -796,6 +803,7 @@ class PartyGames(commands.Cog):
             if not matched:
                 return
 
+            game["solved"] = True
             uid = message.author.id
             if game["current_streak_user"] == uid:
                 game["current_streak_count"] += 1
