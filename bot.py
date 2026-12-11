@@ -30855,6 +30855,10 @@ async def on_message(message):
             va_cog = bot.cogs.get("VoiceAssistant")
             if va_cog and hasattr(va_cog, "is_voice_chat_channel") and va_cog.is_voice_chat_channel(message.guild.id, message.channel.id):
                 return
+            pg_cog = bot.cogs.get("PartyGames")
+            if pg_cog and hasattr(pg_cog, "has_active_game") and pg_cog.has_active_game(message.channel.id):
+                if not (bot.user and bot.user in message.mentions):
+                    return
         is_dm = message.guild is None
         # In DMs, do not process commands as raw AI queries (let bot.process_commands handle them)
         if is_dm and message.content.strip().startswith(('!', '/', '$', '.')):
@@ -31183,6 +31187,7 @@ async def run_fastapi_server():
             port = int(os.getenv("PORT", 10000))
             _fastapi_server_started = True
             bot.answer_question_with_ai = answer_question_with_ai
+            bot.call_gemini_ai = call_gemini_ai
             logger.info(f"🌐 [RENDER BOOT] Starting FastAPI server immediately on port {port}...")
             await start_fastapi(bot, db, port, gateway_state=_gateway_state)
         except Exception as api_err:
