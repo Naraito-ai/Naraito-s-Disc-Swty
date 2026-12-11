@@ -587,6 +587,8 @@ class PartyGames(commands.Cog):
 
     async def _crack_wordchain_heart(self, channel: discord.abc.Messageable, game: Dict[str, Any], message: discord.Message, reason: str):
         """Cracks 1 shared heart and ends the game dramatically if 0 hearts remain."""
+        if game.get("lives", 3) <= 0:
+            return
         game["lives"] = max(0, game.get("lives", 3) - 1)
         lives = game["lives"]
         hearts = "❤️" * lives + "🖤" * (3 - lives)
