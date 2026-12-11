@@ -304,6 +304,13 @@ class MusicControlRequest(BaseModel):
     action: str
     value: Optional[int] = None
 
+class GameActionRequest(BaseModel):
+    guild_id: str
+    channel_id: str
+    game_type: str
+    starter_word: Optional[str] = None
+    mode: Optional[str] = "funny"
+
 # ── REST API Router Endpoints ──────────────────────────────────────────────
 
 @app.api_route("/", methods=["GET", "HEAD", "POST", "OPTIONS"])
@@ -1303,6 +1310,104 @@ async def control_music_playback(body: MusicControlRequest, admin: dict = Depend
         return {"success": True, "action": "stop", "message": "Playback stopped and disconnected from voice"}
     else:
         raise HTTPException(status_code=400, detail=f"Unsupported music action: {action}")
+
+
+@app.get("/api/games/state")
+async def get_party_games_state(guild_id: Optional[str] = None, admin: dict = Depends(verify_admin_auth)):
+    """Returns active party games and leaderboard for the dashboard Games UI."""
+    bot = getattr(app.state, "bot", None)
+    db = getattr(app.state, "db", None)
+    if not bot:
+        raise HTTPException(status_code=503, detail="Bot not connected")
+
+    pg_cog = bot.get_cog("PartyGames")
+    active_list = []
+    if pg_cog and hasattr(pg_cog, "active_games"):
+        for cid, g in pg_cog.active_games.items():
+            ch = bot.get_channel(cid)
+            if not ch:
+                continue
+            if guild_id and getattr(ch, "guild", None) and str(ch.guild.id) != str(guild_id):
+                continue
+            active_list.append({
+                "channel_id": str(cid),
+                "channel_name": getattr(ch, "name", "chat"),
+                "guild_id": str(ch.guild.id) if getattr(ch, "guild", None) else "",
+                "guild_name": ch.guild.name if getattr(ch, "guild", None) else "",
+                "type": g.get("type", "unknown"),
+                "round": g.get("round", 1),
+                "streak": g.get("streak", 0),
+                "current_word": g.get("current_word") or g.get("target") or "",
+                "category": g.get("category", ""),
+                "players_count": len(g.get("scores", {})),
+            })
+
+    leaderboard = []
+    if db and guild_id:
+        try:
+            rows = await db.fetch(
+                "SELECT user_id, username, total_points, best_streak FROM party_game_stats WHERE guild_id = ? ORDER BY total_points DESC LIMIT 10",
+                str(guild_id)
+            )
+            leaderboard = rows or []
+        except Exception:
+            leaderboard = []
+
+    return {"active_games": active_list, "leaderboard": leaderboard}
+
+
+@app.post("/api/games/start")
+async def start_party_game_remote(body: GameActionRequest, admin: dict = Depends(verify_admin_auth)):
+    """Remotely launches a Party Game (wordchain, rhyme, emojiguess, tod) in a Discord channel."""
+    bot = getattr(app.state, "bot", None)
+    if not bot:
+        raise HTTPException(status_code=503, detail="Bot not connected")
+    pg_cog = bot.get_cog("PartyGames")
+    if not pg_cog:
+        raise HTTPException(status_code=404, detail="PartyGames engine not loaded")
+
+    channel = bot.get_channel(int(body.channel_id)) or await bot.fetch_channel(int(body.channel_id))
+    if not channel:
+        raise HTTPException(status_code=404, detail="Channel not found")
+
+    starter = bot.user
+    gtype = body.game_type.lower().strip()
+    if gtype == "wordchain":
+        await pg_cog.start_wordchain(channel, starter=starter, custom_word=body.starter_word)
+    elif gtype == "rhyme":
+        await pg_cog.start_rhyme_battle(channel, starter=starter)
+    elif gtype == "emojiguess":
+        await pg_cog.start_emoji_guess(channel, starter=starter)
+    elif gtype == "tod":
+        from cogs.party_games import TruthOrDareView
+        mode_clean = (body.mode or "funny").lower().strip()
+        if mode_clean not in ("chill", "funny", "spicy"):
+            mode_clean = "funny"
+        embed = discord.Embed(
+            title="🎭 SWEETY ARCADE • TRUTH OR DARE",
+            description="Launched from Command Center! Pick your fate below.",
+            color=discord.Color.from_rgb(168, 85, 247),
+        )
+        await channel.send(embed=embed, view=TruthOrDareView(pg_cog, mode=mode_clean))
+    else:
+        raise HTTPException(status_code=400, detail=f"Unsupported game_type: {gtype}")
+
+    return {"success": True, "message": f"Launched {gtype} in #{channel.name}!"}
+
+
+@app.post("/api/games/stop")
+async def stop_party_game_remote(body: GameActionRequest, admin: dict = Depends(verify_admin_auth)):
+    """Stops an active Party Game in a channel."""
+    bot = getattr(app.state, "bot", None)
+    if not bot:
+        raise HTTPException(status_code=503, detail="Bot not connected")
+    pg_cog = bot.get_cog("PartyGames")
+    if not pg_cog:
+        raise HTTPException(status_code=404, detail="PartyGames engine not loaded")
+
+    channel = bot.get_channel(int(body.channel_id)) or await bot.fetch_channel(int(body.channel_id))
+    await pg_cog.stop_channel_game(channel, ended_by="Command Center")
+    return {"success": True, "message": f"Stopped active game in #{getattr(channel, 'name', body.channel_id)}"}
 
 def check_guild_access(user: dict, guild_id: str):
     """Verifies that the user has admin rights to the guild or is Master Naraito."""

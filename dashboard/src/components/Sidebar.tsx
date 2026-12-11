@@ -24,6 +24,7 @@ import {
   Megaphone,
   Music,
   Sparkles,
+  Gamepad2,
 } from "lucide-react";
 
 export default function Sidebar({ mobileOpen, setMobileOpen }: { mobileOpen?: boolean; setMobileOpen?: (open: boolean) => void }) {
@@ -43,6 +44,7 @@ export default function Sidebar({ mobileOpen, setMobileOpen }: { mobileOpen?: bo
     { name: "Moderation Hub", icon: Shield, tab: "moderation" },
     { name: "AI Playground", icon: Sparkles, tab: "ai_playground" },
     { name: "Music Controls", icon: Music, tab: "music" },
+    { name: "Party Games", icon: Gamepad2, tab: "games" },
     { name: "Live Terminal", icon: Terminal, path: "/console" },
   ];
 

@@ -201,12 +201,21 @@ class TruthOrDareView(discord.ui.View):
 
         prompt_text = await self.cog.generate_tod_prompt(choice, self.mode, player.display_name)
         is_truth = choice == "truth"
+        mode_badges = {"chill": "🟢 CHILL", "funny": "😂 FUNNY", "spicy": "🌶️ SPICY"}
         embed = discord.Embed(
-            title=f"{'🟢 TRUTH' if is_truth else '🔥 DARE'} • {self.mode.title()} Mode",
-            description=f"{player.mention}\n\n> **{prompt_text}**",
-            color=discord.Color.green() if is_truth else discord.Color.orange(),
+            title=f"🎭 {'TRUTH' if is_truth else 'DARE'}  |  {mode_badges.get(self.mode, '😂 FUNNY')}",
+            description=(
+                f"**Player:** {player.mention}\n"
+                f"```ansi\n"
+                f"\u001b[1;{'32' if is_truth else '33'}m{'TRUTH' if is_truth else 'DARE'} CHALLENGE\u001b[0m\n"
+                f"```\n"
+                f"> **{prompt_text}**"
+            ),
+            color=discord.Color.from_rgb(34, 197, 94) if is_truth else discord.Color.from_rgb(249, 115, 22),
         )
-        embed.set_footer(text=f"Requested by {interaction.user.display_name} • Click a button below for the next turn!")
+        if player.display_avatar:
+            embed.set_thumbnail(url=player.display_avatar.url)
+        embed.set_footer(text=f"🎮 +5 VC Earned • Requested by {interaction.user.display_name} • Click below for next turn!")
 
         # Award small social participation VC
         try:
@@ -329,14 +338,21 @@ class PartyHubView(discord.ui.View):
         await interaction.response.defer()
         await self.cog.start_emoji_guess(interaction.channel, starter=interaction.user)
 
-    @discord.ui.button(label="🎭 Truth or Dare", style=discord.ButtonStyle.danger)
+    @discord.ui.button(label="🎭 Truth or Dare", style=discord.ButtonStyle.danger, row=0)
     async def start_tod(self, interaction: discord.Interaction, button: discord.ui.Button):
         embed = discord.Embed(
-            title="🎭 Sweety's Truth or Dare",
-            description="Pick your fate below! Switch modes anytime with **🌶️ Mode**.",
-            color=discord.Color.purple(),
+            title="🎭 SWEETY ARCADE • TRUTH OR DARE",
+            description="Pick your fate below! Switch intensity anytime with **🌶️ Mode**.",
+            color=discord.Color.from_rgb(168, 85, 247),
         )
         await interaction.response.send_message(embed=embed, view=TruthOrDareView(self.cog, mode="funny"))
+
+    @discord.ui.button(label="🏆 Leaderboard", style=discord.ButtonStyle.secondary, row=1)
+    async def show_lb(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not interaction.guild:
+            return await interaction.response.send_message("Run this in a server!", ephemeral=True)
+        embed = await self.cog.build_leaderboard_embed(interaction.guild)
+        await interaction.response.send_message(embed=embed)
 
 
 # ── Main Cog ─────────────────────────────────────────────────────────────────
@@ -498,17 +514,18 @@ class PartyGames(commands.Cog):
         }
 
         embed = discord.Embed(
-            title="🔗 Word Chain Started!",
+            title="🔗 ARCADE • WORD CHAIN",
             description=(
-                f"Starter word: **`{word.upper()}`**\n"
-                f"Next word must start with **`{word[-1].upper()}`**!\n\n"
-                "• Type any valid English word directly in chat.\n"
-                "• No repeating words.\n"
-                "• Every **5-word streak** awards **+25 VC**!"
+                f"```ansi\n"
+                f"STARTER WORD: \u001b[1;36m{word.upper()}\u001b[0m   ▶   NEXT LETTER: \u001b[1;33m{word[-1].upper()}\u001b[0m\n"
+                f"```\n"
+                f"**Milestone:** `⬜⬜⬜⬜⬜ 0/5` *(+25 VC every 5 words)*\n"
+                "• Type any valid English word directly in chat\n"
+                "• No repeating words • Alternating turns with friends"
             ),
-            color=discord.Color.blurple(),
+            color=discord.Color.from_rgb(99, 102, 241),
         )
-        embed.set_footer(text=f"Started by {starter.display_name} • Type !stopgame anytime to finish")
+        embed.set_footer(text=f"🎮 Hosted by {starter.display_name} • Type !stopgame anytime")
         await channel.send(embed=embed, view=WordChainView(self, cid))
 
     async def start_rhyme_battle(self, channel: discord.abc.Messageable, starter: discord.abc.User):
@@ -534,16 +551,18 @@ class PartyGames(commands.Cog):
         }
 
         embed = discord.Embed(
-            title="🎤 Rhyme Battle — Round 1!",
+            title="🎤 ARCADE • RHYME BATTLE (ROUND 1)",
             description=(
-                f"Drop words in chat that rhyme with: **`{target.upper()}`**\n\n"
-                "• Each unique rhyme = **+1 pt & +15 VC**!\n"
-                "• Consecutive hits build your **Rhyme Streak**!\n"
-                "• Round advances automatically every **8 rhymes** (or click **Next Rhyme Word**)."
+                f"```ansi\n"
+                f"TARGET WORD: \u001b[1;35m{target.upper()}\u001b[0m   |   PROGRESS: 0/8 RHYMES\n"
+                f"```\n"
+                "• Drop unique rhyming words in chat (**+1 pt & +15 VC** each)\n"
+                "• Consecutive hits build your **🔥 Rhyme Streak**\n"
+                "• Auto-advances every **8 rhymes** or click **🔄 Next Rhyme Word**"
             ),
-            color=discord.Color.magenta(),
+            color=discord.Color.from_rgb(236, 72, 153),
         )
-        embed.set_footer(text=f"Started by {starter.display_name}")
+        embed.set_footer(text=f"🎮 Hosted by {starter.display_name}")
         await channel.send(embed=embed, view=RhymeBattleView(self, cid))
 
     async def advance_rhyme_round(self, channel: discord.abc.Messageable):
@@ -607,17 +626,22 @@ class PartyGames(commands.Cog):
         game["category"] = puzzle.get("category", "Pop Culture")
         game["used_answers"].add(_normalize_guess(puzzle["answer"]))
 
+        streak_user = game.get("current_streak_user")
+        streak_cnt = game.get("current_streak_count", 0)
+        streak_line = f" | 🔥 Hot Streak: **{streak_cnt}x**" if streak_user and streak_cnt > 1 else ""
         embed = discord.Embed(
-            title=f"🎬 Emoji Guess — Puzzle #{game['round']}",
+            title=f"🎬 ARCADE • EMOJI GUESS #{game['round']}",
             description=(
-                f"**Category:** `{game['category']}`\n\n"
-                f"# {puzzle['emojis']}\n\n"
-                "Type your guess directly in chat! First right answer wins **+50 VC** + streak bonus!"
+                f"**Category:** `{game['category'].upper()}`{streak_line}\n"
+                f"┏━━━━━━━━━━━━━━━━━━━━━━┓\n"
+                f"# {puzzle['emojis']}\n"
+                f"┗━━━━━━━━━━━━━━━━━━━━━━┛\n"
+                "Type your answer in chat! First correct guess wins **+50 VC** + streak bonus!"
             ),
-            color=discord.Color.gold(),
+            color=discord.Color.from_rgb(245, 158, 11),
         )
         if starter_name:
-            embed.set_footer(text=f"Started by {starter_name} • Use 💡 Hint if stuck")
+            embed.set_footer(text=f"🎮 Hosted by {starter_name} • Click 💡 Hint if stuck")
         await channel.send(embed=embed, view=EmojiGuessView(self, cid))
 
     async def stop_channel_game(self, channel: discord.abc.Messageable, ended_by: str = "Player"):
@@ -840,16 +864,20 @@ class PartyGames(commands.Cog):
     @commands.hybrid_command(name="party", aliases=["games", "fun", "partyhub"], description="🎉 Open Sweety's No-Bore Party Games Hub")
     async def party_hub(self, ctx: commands.Context):
         embed = discord.Embed(
-            title="🎉 Sweety's Party Hub",
+            title="🕹️ SWEETY ARCADE • PARTY GAMES HUB",
             description=(
-                "Zero boredom! Pick a multiplayer game below to spark chat:\n\n"
-                "🔗 **Word Chain** (`!wordchain`) — Keep the letter chain alive with friends!\n"
-                "🎤 **Rhyme Battle** (`!rhyme`) — Race to drop rhymes & build streaks!\n"
+                "```ansi\n"
+                "\u001b[1;35mPLAYER 1 READY\u001b[0m  •  4 LIVE MODES  •  WIN VC & STREAKS\n"
+                "```\n"
+                "🔗 **Word Chain** (`!wordchain`) — Keep the letter chain alive!\n"
+                "🎤 **Rhyme Battle** (`!rhyme`) — Fast-paced rhyme showdown!\n"
                 "🎬 **Emoji Guess** (`!emojiguess`) — Decode emoji movies, anime & songs!\n"
-                "🎭 **Truth or Dare** (`!tod`) — Chill, Funny, or Spicy AI prompts!"
+                "🎭 **Truth or Dare** (`!tod`) — Chill, Funny, or Spicy AI challenges!\n\n"
+                "👇 **Press a button below to launch instantly!**"
             ),
-            color=discord.Color.purple(),
+            color=discord.Color.from_rgb(139, 92, 246),
         )
+        embed.set_footer(text="🏆 Check server rankings anytime with !gametop or the Leaderboard button")
         await ctx.send(embed=embed, view=PartyHubView(self))
 
     @commands.command(name="wordchain", aliases=["wc", "chain"])
@@ -912,19 +940,20 @@ class PartyGames(commands.Cog):
     async def cmd_stopgame(self, ctx: commands.Context):
         await self.stop_channel_game(ctx.channel, ended_by=ctx.author.display_name)
 
-    @commands.command(name="gametop", aliases=["partylb", "streaktop"])
-    async def cmd_gametop(self, ctx: commands.Context):
-        if not ctx.guild:
-            return
+    async def build_leaderboard_embed(self, guild: discord.Guild) -> discord.Embed:
         if not self._table_ready:
             await self._ensure_tables()
 
         rows = await db.fetch(
             "SELECT user_id, username, total_points, best_streak FROM party_game_stats WHERE guild_id = ? ORDER BY total_points DESC LIMIT 10",
-            str(ctx.guild.id)
+            str(guild.id)
         )
         if not rows:
-            return await ctx.send("🏆 No party game scores yet! Start with `!party`, `!wordchain`, `!rhyme`, or `!emojiguess`.")
+            return discord.Embed(
+                title=f"🏆 {guild.name} — Arcade Leaderboard",
+                description="No party game scores yet! Start with `/party`, `!wordchain`, `!rhyme`, or `!emojiguess`.",
+                color=discord.Color.gold(),
+            )
 
         medals = ["🥇", "🥈", "🥉"]
         lines = []
@@ -933,13 +962,19 @@ class PartyGames(commands.Cog):
             name = r.get("username") or f"User {r.get('user_id')}"
             pts = r.get("total_points") or 0
             best = r.get("best_streak") or 0
-            lines.append(f"{medal} **{name}** — `{pts}` pts (Best Streak: 🔥 `{best}`)")
+            lines.append(f"{medal} **{name}** — `{pts}` pts • 🔥 Best Streak: `{best}`")
 
-        embed = discord.Embed(
-            title=f"🏆 {ctx.guild.name} — Party Games Leaderboard",
+        return discord.Embed(
+            title=f"🏆 {guild.name} — Arcade Leaderboard",
             description="\n".join(lines),
             color=discord.Color.gold(),
         )
+
+    @commands.command(name="gametop", aliases=["partylb", "streaktop"])
+    async def cmd_gametop(self, ctx: commands.Context):
+        if not ctx.guild:
+            return
+        embed = await self.build_leaderboard_embed(ctx.guild)
         await ctx.send(embed=embed)
 
 

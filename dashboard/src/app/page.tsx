@@ -10,6 +10,7 @@ import AnnouncementsTab from "@/components/tabs/AnnouncementsTab";
 import ModerationTab from "@/components/tabs/ModerationTab";
 import AIPlaygroundTab from "@/components/tabs/AIPlaygroundTab";
 import MusicTab from "@/components/tabs/MusicTab";
+import PartyGamesTab from "@/components/tabs/PartyGamesTab";
 import {
   Server,
   Users,
@@ -34,6 +35,7 @@ import {
   Music,
   Sparkles,
   LayoutDashboard,
+  Gamepad2,
 } from "lucide-react";
 import { motion } from "framer-motion";
 
@@ -309,6 +311,7 @@ export default function Home() {
     { id: "moderation", label: "Moderation Hub", icon: Shield },
     { id: "ai_playground", label: "AI Playground", icon: Sparkles },
     { id: "music", label: "Music Controls", icon: Music },
+    { id: "games", label: "Party Games", icon: Gamepad2 },
   ];
 
   return (
@@ -349,6 +352,7 @@ export default function Home() {
           {activeTab === "moderation" && <ModerationTab />}
           {activeTab === "ai_playground" && <AIPlaygroundTab />}
           {activeTab === "music" && <MusicTab />}
+          {activeTab === "games" && <PartyGamesTab />}
         </main>
       </div>
     </div>
