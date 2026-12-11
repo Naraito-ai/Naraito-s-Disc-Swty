@@ -16343,8 +16343,48 @@ ACTION_METADATA = {
             'https://cdn.otakugifs.xyz/gifs/punch/f179131bd406f951.gif',
             'https://cdn.otakugifs.xyz/gifs/punch/7895d749a1244483.gif',
             'https://cdn.otakugifs.xyz/gifs/punch/3a6417e6568b2e96.gif',
-        ]    },
+        ]
+    },
+    "kick": {
+        "color": discord.Color.from_rgb(245, 75, 75),
+        "verb": "kicks",
+        "emoji": "🦵💥 *HI-YA!*",
+        "self_text": "{author} tries a flying kick and trips over air! 💫",
+        "bot_text": "{author} tries to kick Sweety, but Sweety counter-kicks them into orbit! 🚀",
+        "gifs": [
+            ('https://nekos.best/api/v2/kick/40857eef-984e-443f-bed9-05a5c7b2cc6a.gif', 'Fruits Basket'),
+            ('https://nekos.best/api/v2/kick/3529fd59-63e9-4f48-aa29-7f4a5f9d6ef4.gif', 'Pandora Hearts'),
+            ('https://nekos.best/api/v2/kick/273cf4c2-4546-47b7-847c-0cc3cd887af4.gif', 'Owari no Seraph'),
+            ('https://nekos.best/api/v2/kick/83080f3a-036f-485a-ab02-ec5df17f0e1d.gif', 'Jujutsu Kaisen'),
+            ('https://nekos.best/api/v2/kick/556bface-94f6-4551-bab8-1a9c43c4a687.gif', 'Tokyo Revengers'),
+            ('https://nekos.best/api/v2/kick/1c99e190-240e-4091-942d-2674f4860223.gif', 'Clannad'),
+            ('https://nekos.best/api/v2/kick/af6623fe-0c88-40e1-8bc8-14f05f3f809d.gif', 'Re:Zero'),
+            ('https://nekos.best/api/v2/kick/c8475129-f0ef-4a9d-a619-b9a2606ea9ad.gif', 'Re:Zero'),
+        ]
+    },
 }
+
+_dirty_gif_cooldown: dict[int, float] = {}
+
+async def _send_dirty_word_bonk(channel: discord.abc.Messageable, target: Union[discord.Member, discord.User], extra_note: Optional[str] = None):
+    """Sends a comedic anime kick/punch/slap GIF embed when a user types dirty words."""
+    try:
+        action = random.choice(["slap", "punch", "kick"])
+        embed = create_action_embed(action, bot.user, target, bot.user)
+        quips = [
+            f"💢 Watch that mouth, {target.mention}! Sweety delivers justice!",
+            f"🧼 Soap time, {target.mention}! Clean up that language!",
+            f"⚡ *BONK!* No dirty words around Sweety, {target.mention}!",
+        ]
+        header = random.choice(quips)
+        if extra_note:
+            embed.description = f"{header}\n{embed.description}\n\n*{extra_note}*"
+        else:
+            embed.description = f"{header}\n{embed.description}"
+        msg = await channel.send(embed=embed)
+        asyncio.create_task(delete_after_delay(msg, 12))
+    except Exception as bonk_err:
+        logger.debug(f"Dirty word bonk GIF failed: {bonk_err}")
 
 def create_action_embed(action_type: str, author: Union[discord.Member, discord.User], target: Union[discord.Member, discord.User], bot_user: Optional[Union[discord.Member, discord.User]] = None) -> discord.Embed:
     """Creates a clean OwO-style action embed featuring authentic anime video GIFs."""
@@ -30742,13 +30782,15 @@ async def on_message(message):
                         except Exception as del_err:
                             logger.error(f"Auto-Mod local delete failed: {del_err}")
 
-                        # A. Standard Profanity/Cursing -> 3-Strike Warning System (Do NOT mute immediately)
+                        # A. Standard Profanity/Cursing -> Anime Kick/Punch/Slap GIF + 3-Strike Warning System
                         if category == "Prohibited Language / Vulgar Abuse":
                             strikes = _record_profanity_strike(message.author.id)
                             if strikes < _PROFANITY_MAX_STRIKES:
-                                warn_text = f"⚠️ {message.author.mention}, please watch your language! *(Warning {strikes}/{_PROFANITY_MAX_STRIKES} - Repeated use will result in a timeout)*"
-                                warn_msg = await message.channel.send(warn_text)
-                                asyncio.create_task(delete_after_delay(warn_msg, 6))
+                                await _send_dirty_word_bonk(
+                                    message.channel,
+                                    message.author,
+                                    extra_note=f"⚠️ Warning {strikes}/{_PROFANITY_MAX_STRIKES} — Repeated use will result in a timeout!"
+                                )
                                 return
                             else:
                                 # 3rd strike reached within 10 minutes -> Timeout for repeated profanity
@@ -30772,6 +30814,16 @@ async def on_message(message):
                                 duration_minutes=20
                             )
                             return
+            else:
+                # Even when Auto-Mod is OFF, playfully slap/punch/kick users who drop dirty words (8s cooldown)
+                content = message.content.strip()
+                if content:
+                    is_toxic, category, _ = _check_toxicity_and_profanity(content)
+                    if is_toxic and category == "Prohibited Language / Vulgar Abuse":
+                        now_ts = time.time()
+                        if now_ts - _dirty_gif_cooldown.get(message.author.id, 0) >= 8.0:
+                            _dirty_gif_cooldown[message.author.id] = now_ts
+                            await _send_dirty_word_bonk(message.channel, message.author)
     # ── Ambient User Memory & Quotes Extractor ────────────────────────────────
     if not message.author.bot and message.content:
         content_stripped = message.content.strip()
