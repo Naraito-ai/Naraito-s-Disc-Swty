@@ -844,27 +844,25 @@ class PartyGames(commands.Cog):
         )
         await ctx.send(embed=embed, view=PartyHubView(self))
 
-    @commands.hybrid_command(name="wordchain", aliases=["wc", "chain"], description="🔗 Start a multiplayer Word Chain streak game")
-    @app_commands.describe(starter_word="Optional custom starting word")
+    @commands.command(name="wordchain", aliases=["wc", "chain"])
     async def cmd_wordchain(self, ctx: commands.Context, starter_word: Optional[str] = None):
         if not ctx.guild:
             return await ctx.send("Please run party games inside a server channel!")
         await self.start_wordchain(ctx.channel, starter=ctx.author, custom_word=starter_word)
 
-    @commands.hybrid_command(name="rhyme", aliases=["rhymebattle", "rb"], description="🎤 Start a Rhyme Battle in chat")
+    @commands.command(name="rhyme", aliases=["rhymebattle", "rb"])
     async def cmd_rhyme(self, ctx: commands.Context):
         if not ctx.guild:
             return await ctx.send("Please run party games inside a server channel!")
         await self.start_rhyme_battle(ctx.channel, starter=ctx.author)
 
-    @commands.hybrid_command(name="emojiguess", aliases=["emoji", "emojimovie", "eg"], description="🎬 Start an Emoji Movie / Anime / Song Guess game")
+    @commands.command(name="emojiguess", aliases=["emoji", "emojimovie", "eg"])
     async def cmd_emojiguess(self, ctx: commands.Context):
         if not ctx.guild:
             return await ctx.send("Please run party games inside a server channel!")
         await self.start_emoji_guess(ctx.channel, starter=ctx.author)
 
-    @commands.hybrid_command(name="tod", aliases=["truthordare"], description="🎭 Open interactive Truth or Dare with Chill/Funny/Spicy modes")
-    @app_commands.describe(target="Optional member to put on the spot", mode="chill, funny, or spicy")
+    @commands.command(name="tod", aliases=["truthordare"])
     async def cmd_tod(self, ctx: commands.Context, target: Optional[discord.Member] = None, mode: str = "funny"):
         mode_clean = mode.lower().strip()
         if mode_clean not in ("chill", "funny", "spicy"):
@@ -878,7 +876,7 @@ class PartyGames(commands.Cog):
         )
         await ctx.send(embed=embed, view=TruthOrDareView(self, mode=mode_clean, target_user=target))
 
-    @commands.hybrid_command(name="truth", description="🟢 Get an instant Truth prompt (optionally targeting a friend)")
+    @commands.command(name="truth")
     async def cmd_truth(self, ctx: commands.Context, target: Optional[discord.Member] = None, mode: str = "funny"):
         mode_clean = mode.lower().strip() if mode.lower().strip() in ("chill", "funny", "spicy") else "funny"
         player = target or ctx.author
@@ -890,7 +888,7 @@ class PartyGames(commands.Cog):
         )
         await ctx.send(embed=embed, view=TruthOrDareView(self, mode=mode_clean))
 
-    @commands.hybrid_command(name="dare", description="🔥 Get an instant Dare prompt (optionally targeting a friend)")
+    @commands.command(name="dare")
     async def cmd_dare(self, ctx: commands.Context, target: Optional[discord.Member] = None, mode: str = "funny"):
         mode_clean = mode.lower().strip() if mode.lower().strip() in ("chill", "funny", "spicy") else "funny"
         player = target or ctx.author
@@ -902,11 +900,11 @@ class PartyGames(commands.Cog):
         )
         await ctx.send(embed=embed, view=TruthOrDareView(self, mode=mode_clean))
 
-    @commands.hybrid_command(name="stopgame", aliases=["endgame", "quitgame"], description="🛑 End the active party game in this channel")
+    @commands.command(name="stopgame", aliases=["endgame", "quitgame"])
     async def cmd_stopgame(self, ctx: commands.Context):
         await self.stop_channel_game(ctx.channel, ended_by=ctx.author.display_name)
 
-    @commands.hybrid_command(name="gametop", aliases=["partylb", "streaktop"], description="🏆 View the server Party Games & Streak Leaderboard")
+    @commands.command(name="gametop", aliases=["partylb", "streaktop"])
     async def cmd_gametop(self, ctx: commands.Context):
         if not ctx.guild:
             return
